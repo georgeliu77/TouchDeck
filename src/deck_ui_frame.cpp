@@ -6,6 +6,9 @@
 namespace deckui {
 namespace {
 
+uint32_t s_frameStartMs = 0;     // 记录相框进入的时间 by George
+bool s_frameDimmed = false;      // 是否已经执行过降亮 by George
+
 enum FrameState : uint8_t { FRAME_OFF, FRAME_LOADING, FRAME_ENTER, FRAME_IDLE, FRAME_CHANGE, FRAME_EXIT, FRAME_LIVE };
 FrameState s_state = FRAME_OFF;
 bool s_pageMode = false;
@@ -546,6 +549,8 @@ bool enter() {
     setIdleSleep(true, 0);
     return false;
   }
+  s_frameStartMs = millis(); // by George
+  s_frameDimmed = false; // by George
   return true;
 }
 
@@ -573,6 +578,12 @@ void release() {
   for (int i = 0; i < s_count; i++) s_pages[i].stale = true;
   lv_obj_invalidate(lv_screen_active());
   ++s_gen;
+
+  // by George
+  s_frameStartMs = 0;
+  s_frameDimmed = false;
+  setIdleSleep(false, 0); // 恢复正常的背光状态（解除 50% 的限制）
+  // by George
 }
 
 // Page mode: the shown page's tiles leave over the saver page's picture.
@@ -674,6 +685,17 @@ bool frameSleep(bool sleep) {
 void frameTick() {
   pollPicture();
   if (s_state == FRAME_OFF) return;
+
+  // 👇 10分钟后降为当前亮度的 50% 👇 by George
+  if (presenceSettings.sleepMin > 0 && !s_frameDimmed && s_frameStartMs > 0 && (millis() - s_frameStartMs >= presenceSettings.sleepMin * 60 * 1000)) {
+    uint8_t current = currentBacklightLevel(); // 获取当前实际亮度
+    uint8_t target = current / 2;             // 取 50%
+    if (target < 2) target = 2;               // 防止直接黑屏，保底留 2
+
+    setIdleSleep(true, target);               // 将新的亮度上限设为 50%
+    s_frameDimmed = true;                     // 标记已执行
+  }  // by George
+
   const bool live = s_state == FRAME_LIVE, trans = s_trans;
   // A page transition runs awake: the night (a 0% night screen peeks) and sleep are the saver's.
   // A live page already woken goes through wake() below, also at night.
