@@ -25,6 +25,8 @@
 #include "deck_daily.h"
 #include "deck_sd.h"
 
+#include "lvgl.h" //by George
+
 // Loop-task watchdog: an indefinite block in loop() panics after
 // WDT_TIMEOUT_S with a backtrace and reboots (/api/status then reports
 // reset_reason "task_wdt"). Every legitimate blocking path finishes far
@@ -85,6 +87,15 @@ void setup() {
   if (esp_task_wdt_init(&wdtConfig) != ESP_OK)
     esp_task_wdt_reconfigure(&wdtConfig);
   esp_task_wdt_add(NULL);
+
+  // by George: 定期强制全屏重绘以缓解 LCD 残影
+  lv_timer_create([](lv_timer_t * t) {
+        // 获取当前活动屏幕并让整屏失效
+        lv_obj_t * scr = lv_screen_active();
+        if (scr) {
+            lv_obj_invalidate(scr);
+        }
+    }, 60000, NULL); // 建议从 1 分钟（60000）开始试
 }
 
 void loop() {
@@ -113,4 +124,6 @@ void loop() {
   displayTick();  // the MQTT snapshot inside reads what thsTick just updated
   tofTick();  // after displayTick(); non-blocking, one boolean check when disabled
   deck::dailyPoll();
+  
+  lv_timer_handler(); // by George
 }
