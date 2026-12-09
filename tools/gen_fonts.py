@@ -129,6 +129,40 @@ def generate_fonts(lv_font_conv, mode):
         result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
         if result.returncode == 0:
             print(f"  ✅ {font_name} 生成成功: {out_file}")
+            
+            # 👇 后处理：插入声明、替换函数指针、加注释
+            try:
+                with open(out_file, "r", encoding="utf-8") as f:
+                    content = f.read()
+
+                # 1. 在最前面插入 deck_glyph_dsc 的声明
+                decl = "bool deck_glyph_dsc(const lv_font_t* font, lv_font_glyph_dsc_t* dsc, uint32_t letter, uint32_t next);\n\n"
+                if "bool deck_glyph_dsc" not in content:
+                    include_end = content.find('\n', content.find('#include'))
+                    if include_end != -1:
+                        content = content[:include_end+1] + decl + content[include_end+1:]
+                    else:
+                        content = decl + content
+
+                # 2. 替换 get_glyph_dsc
+                if "lv_font_get_glyph_dsc_fmt_txt" in content:
+                    content = content.replace(
+                        ".get_glyph_dsc = lv_font_get_glyph_dsc_fmt_txt,",
+                        ".get_glyph_dsc = deck_glyph_dsc,"
+                    )
+                
+                # 3. 加注释
+                content = content.replace(
+                    ".get_glyph_dsc = deck_glyph_dsc,",
+                    ".get_glyph_dsc = deck_glyph_dsc,    /*deck_glyph.c (keep when regenerating)*/"
+                )
+
+                with open(out_file, "w", encoding="utf-8") as f:
+                    f.write(content)
+                print(f"  🔧 已自动替换为 deck_glyph_dsc 并插入声明")
+            except Exception as e:
+                print(f"  ⚠️ 后处理失败: {e}")
+                
         else:
             print(f"  ❌ {font_name} 生成失败")
             print("错误:", result.stderr)

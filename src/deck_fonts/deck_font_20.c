@@ -6,6 +6,8 @@
 
 #ifdef LV_LVGL_H_INCLUDE_SIMPLE
 #include "lvgl.h"
+bool deck_glyph_dsc(const lv_font_t* font, lv_font_glyph_dsc_t* dsc, uint32_t letter, uint32_t next);
+
 #else
 #include "lvgl/lvgl.h"
 #endif
@@ -25663,7 +25665,7 @@ const lv_font_t deck_font_20 = {
 #else
 lv_font_t deck_font_20 = {
 #endif
-    .get_glyph_dsc = lv_font_get_glyph_dsc_fmt_txt,    /*Function pointer to get glyph's data*/
+    .get_glyph_dsc = deck_glyph_dsc,    /*deck_glyph.c (keep when regenerating)*/    /*Function pointer to get glyph's data*/
     .get_glyph_bitmap = lv_font_get_bitmap_fmt_txt,    /*Function pointer to get glyph's bitmap*/
     .line_height = 26,          /*The maximum line height required by the font*/
     .base_line = 6,             /*Baseline measured from the bottom of the line*/
