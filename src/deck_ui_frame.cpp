@@ -300,7 +300,8 @@ void updateClock(bool force) {
       strlcpy(ampm, lt.tm_hour < 12 ? "AM" : "PM", sizeof(ampm));
       snprintf(clock, sizeof(clock), large ? "%d:%02d" : "%d:%02d %s", (lt.tm_hour + 11) % 12 + 1, lt.tm_min, ampm);
     }
-    langFormatDate(date, sizeof(date), lt, false);
+    bool fullDate = (strcmp(langCode(), "zh") == 0); // by George
+    langFormatDate(date, sizeof(date), lt, fullDate); // by George
   }
   setText(s_clockTime, clock);
   setText(s_clockAmPm, ampm);

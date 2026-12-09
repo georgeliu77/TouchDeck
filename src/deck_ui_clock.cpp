@@ -27,7 +27,7 @@ struct ClockFx : Ring {
   uint32_t color, accent;
   char shown[6], from[6];  // "HH:MM", one-digit hours as " H"
   char ap[3];
-  char date[20];
+  char date[64]; // for Chinese date
   bool anim;
   uint32_t t0, el;  // change start on the animation clock; ms into it as of the last tick
   bool colonLit;

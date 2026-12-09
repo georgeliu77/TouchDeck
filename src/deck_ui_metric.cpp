@@ -656,7 +656,8 @@ void applyClock(TileRt& r) {
              netSettings.use24h ? lt.tm_hour : (lt.tm_hour + 11) % 12 + 1);
     snprintf(m, sizeof(m), "%02d", lt.tm_min);
     if (!netSettings.use24h) ap = lt.tm_hour < 12 ? "AM" : "PM";
-    langFormatDate(date, sizeof(date), lt, false);
+    bool fullDate = (strcmp(langCode(), "zh") == 0); // by George
+    langFormatDate(date, sizeof(date), lt, fullDate); // by George
   }
   clockSkyTick(r, date);
   if (r.cfx) {
