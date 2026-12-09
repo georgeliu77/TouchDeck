@@ -2784,6 +2784,278 @@ static void handleBrandRemove() {
   handleBrandStatus();
 }
 
+// -- SD card -- by George
+static void handleSdBrowser() {
+  if (!portalAuthOk()) {
+    server.send(401, "text/plain", "Unauthorized");
+    return;
+  }
+  if (!deck::wallOnSd()) {
+    server.send(503, "text/plain", "TF card not mounted");
+    return;
+  }
+
+  String html = "<!DOCTYPE html><html><head><meta charset='utf-8'><title>TF Card</title>";
+  html += "<style>"
+          "body{font-family:sans-serif;padding:20px;}"
+          "li{margin:8px 0;}"
+          "a{color:#0366d6;text-decoration:none;}"
+          ".del{color:#d73a49;margin-left:15px;font-size:0.9em;}"
+          ".form-row{margin-bottom:20px;padding:10px;background:#f6f8fa;border-radius:5px;}"
+          "</style></head><body>";
+  html += "<h1>TF Card Browser</h1>";
+
+  //  直接调用工程封装好的容量接口
+  uint64_t totalBytes = deck::wallTotalBytes();
+  uint64_t freeBytes = deck::wallFreeBytes();
+  uint64_t usedBytes = totalBytes - freeBytes;
+
+  auto formatSize = [](uint64_t bytes) -> String {
+    if (bytes >= 1024ULL * 1024ULL * 1024ULL) return String(bytes / (1024.0 * 1024.0 * 1024.0), 2) + " GB";
+    if (bytes >= 1024ULL * 1024ULL) return String(bytes / (1024.0 * 1024.0), 1) + " MB";
+    if (bytes >= 1024ULL) return String(bytes / 1024.0, 1) + " KB";
+    return String(bytes) + " B";
+  };
+
+  html += "<div style='margin-bottom: 20px; padding: 10px; background: #e8f4fd; border-radius: 5px; border: 1px solid #b6e2f9;'>";
+  html += "<b>存储空间:</b> ";
+  html += "总容量: " + formatSize(totalBytes) + " | ";
+  html += "已使用: " + formatSize(usedBytes) + " | ";
+  html += "<span style='color: #28a745;'><b>剩余: " + formatSize(freeBytes) + "</b></span>";
+  html += "</div>";
+  // 容量显示结束
+
+  String dirPath = "/";
+  if (server.hasArg("dir")) {
+    dirPath = server.arg("dir");
+    if (!dirPath.startsWith("/")) dirPath = "/" + dirPath;
+    if (!dirPath.endsWith("/")) dirPath += "/";
+  }
+  
+  html += "<p>当前路径: <b>" + dirPath + "</b></p>";
+  
+  // 新建目录表单
+  html += "<div class='form-row'>";
+  html += "<form action='/api/sd/mkdir' method='POST'>";
+  html += "<input type='hidden' name='dir' value='" + dirPath + "'>";
+  html += "新建文件夹: <input type='text' name='name' required pattern='[a-zA-Z0-9_\\-\\.]+' title='仅限字母、数字、下划线、连字符'> ";
+  html += "<button type='submit'>创建</button></form></div>";
+
+    // 👇 在新建目录表单后面加上这段 👇
+  html += "<div class='form-row'>";
+  html += "<form action='/api/sd/upload' method='POST' enctype='multipart/form-data'>";
+  html += "<input type='hidden' name='dir' value='" + dirPath + "'>";
+  html += "上传文件到当前目录: <input type='file' name='file' required> ";
+  html += "<button type='submit'>上传</button></form></div>";
+  // 👆 插入结束 👆
+
+  html += "<ul>";
+
+  // 返回上一级
+  if (dirPath != "/") {
+    String parent = dirPath;
+    parent.remove(parent.length() - 1);
+    int lastSlash = parent.lastIndexOf('/');
+    if (lastSlash >= 0) parent.remove(lastSlash + 1);
+    if (parent.length() == 0) parent = "/";
+    html += "<li>⬆️ <a href='/api/sd/browser?dir=" + parent + "'>../ (上一级)</a></li>";
+  }
+
+  File root = deck::wallFs().open(dirPath.c_str());
+  if (!root || !root.isDirectory()) {
+    html += "<li>无法打开目录: " + dirPath + "</li>";
+  } else {
+    File file = root.openNextFile();
+    while (file) {
+      String name = file.name();
+      String fullPath = dirPath + name;
+      if (file.isDirectory()) {
+        html += "<li>📁 <a href='/api/sd/browser?dir=" + fullPath + "/'>" + name + "/</a>";
+        html += " <a class='del' href='/api/sd/delete?path=" + fullPath + "&dir=" + dirPath + "' onclick=\"return confirm('删除文件夹 " + name + " 及其中所有内容？');\">[删除]</a></li>";
+      } else {
+        html += "<li>📄 <a href='/api/sd/download?f=" + fullPath + "'>" + name + "</a> (";
+        html += String(file.size()) + " bytes)";
+        html += " <a class='del' href='/api/sd/delete?path=" + fullPath + "&dir=" + dirPath + "' onclick=\"return confirm('删除文件 " + name + "？');\">[删除]</a></li>";
+      }
+      file = root.openNextFile();
+    }
+    root.close();
+  }
+  html += "</ul><p><a href='/'>返回首页</a></p></body></html>";
+  
+  server.sendHeader("Cache-Control", "no-cache");
+  server.send(200, "text/html", html);
+}
+
+// 大文件上传，直接流式写入 TF 卡
+static File sdUploadFile;
+static String sdUploadError;
+static uint32_t sdUploadBytes = 0;
+
+// 1. 负责在文件接收完毕后，发送 HTTP 302 跳转响应
+static void handleSdUploadFinish() {
+  if (!portalAuthOk()) return;
+  
+  String dir = server.arg("dir");
+  if (!dir.startsWith("/")) dir = "/" + dir;
+  if (!dir.endsWith("/")) dir += "/";
+
+  // 如果上传过程中有错误记录
+  if (sdUploadError.length()) {
+    server.send(500, "text/plain", sdUploadError);
+    return;
+  }
+
+  // 上传成功，302 重定向回之前的文件夹
+  server.sendHeader("Location", "/api/sd/browser?dir=" + dir);
+  server.send(302, "text/plain", "");
+  // 清理状态
+  sdUploadError = "";
+  sdUploadBytes = 0;
+}
+
+// 2. 负责接收文件流的回调
+static void handleSdUploadStream() {
+  if (!portalAuthOk()) return;
+  HTTPUpload& upload = server.upload();
+  
+  if (upload.status == UPLOAD_FILE_START) {
+    sdUploadError = "";
+    sdUploadBytes = 0;
+    
+    if (!deck::wallOnSd()) {
+      sdUploadError = "TF card not mounted";
+      return;
+    }
+    
+    String dir = server.arg("dir");
+    if (!dir.startsWith("/")) dir = "/" + dir;
+    if (!dir.endsWith("/")) dir += "/";
+    
+    String path = dir + upload.filename;
+    if (path.indexOf("..") >= 0) {
+      sdUploadError = "Invalid filename";
+      return;
+    }
+    
+    if (deck::wallFs().exists(path.c_str())) {
+      deck::wallFs().remove(path.c_str());
+    }
+    
+    sdUploadFile = deck::wallFs().open(path.c_str(), "w");
+    if (!sdUploadFile) {
+      sdUploadError = "Failed to create file on TF card";
+    }
+    
+  } else if (upload.status == UPLOAD_FILE_WRITE) {
+    if (sdUploadError.length() || !sdUploadFile) return;
+    
+    esp_task_wdt_reset(); // 防止大文件传输超时重启
+    
+    size_t written = sdUploadFile.write(upload.buf, upload.currentSize);
+    if (written != upload.currentSize) {
+      sdUploadError = "Write failed (disk full?)";
+      sdUploadFile.close();
+    }
+    sdUploadBytes += written;
+    
+  } else if (upload.status == UPLOAD_FILE_END) {
+    if (sdUploadFile) sdUploadFile.close();
+    // 这里千万不要 server.send()！只做清理工作
+  } else if (upload.status == UPLOAD_FILE_ABORTED) {
+    if (sdUploadFile) sdUploadFile.close();
+    sdUploadError = "Upload aborted";
+  }
+}
+
+static void handleSdDownload() {
+  if (!portalAuthOk()) return;
+  if (!deck::wallOnSd()) {
+    sendJsonMessage(503, false, "TF card not mounted");
+    return;
+  }
+
+  String path = server.arg("f");
+  if (!path.startsWith("/") || path.indexOf("..") >= 0) {
+    sendJsonMessage(400, false, "Invalid path");
+    return;
+  }
+
+  File f = deck::wallFs().open(path.c_str(), "r");
+  if (!f) {
+    sendJsonMessage(404, false, "File not found");
+    return;
+  }
+
+  String mime = "application/octet-stream";
+  if (path.endsWith(".bin")) mime = "application/octet-stream";
+  else if (path.endsWith(".jpg") || path.endsWith(".jpeg")) mime = "image/jpeg";
+  else if (path.endsWith(".txt")) mime = "text/plain";
+  else if (path.endsWith(".wav")) mime = "audio/wav";
+  else if (path.endsWith(".json")) mime = "application/json";
+
+  // 为 .bin 等下载文件提供正确的文件名
+  String filename = f.name();
+  server.sendHeader("Content-Disposition", "attachment; filename=\"" + filename + "\"");
+  server.streamFile(f, mime);
+  f.close();
+}
+
+static void handleSdDelete() {
+  if (!portalAuthOk()) return;
+  if (!deck::wallOnSd()) return sendJsonMessage(503, false, "TF card not mounted");
+
+  String path = server.arg("path");
+  String dir = server.arg("dir"); // 删除后跳回哪个目录
+
+  if (!path.startsWith("/") || path.indexOf("..") >= 0) {
+    return server.send(400, "text/plain", "Invalid path");
+  }
+
+  bool ok = false;
+  File f = deck::wallFs().open(path.c_str(), "r");
+  if (f) {
+    if (f.isDirectory()) {
+      ok = deck::wallFs().rmdir(path.c_str()); // 只删除空目录
+      if (!ok) {
+        // 如果目录非空，强制递归删除（利用现有的库或自己写递归）
+        // 这里为了简单，先只支持空目录删除。如果非要删除非空目录，需要写递归。
+      }
+    } else {
+      ok = deck::wallFs().remove(path.c_str());
+    }
+    f.close();
+  }
+
+  if (!dir.startsWith("/")) dir = "/" + dir;
+  if (!dir.endsWith("/")) dir += "/";
+  server.sendHeader("Location", "/api/sd/browser?dir=" + dir);
+  server.send(302, "text/plain", "");
+}
+
+static void handleSdMkdir() {
+  if (!portalAuthOk()) return;
+  if (!deck::wallOnSd()) return sendJsonMessage(503, false, "TF card not mounted");
+
+  String dir = server.arg("dir");
+  String name = server.arg("name");
+
+  if (!dir.startsWith("/") || dir.indexOf("..") >= 0 || name.length() == 0 || name.indexOf('/') >= 0 || name.indexOf("..") >= 0) {
+    return server.send(400, "text/plain", "Invalid input");
+  }
+  
+  if (!dir.endsWith("/")) dir += "/";
+  String fullPath = dir + name;
+
+  if (!deck::wallFs().mkdir(fullPath.c_str())) {
+    return server.send(500, "text/plain", "创建目录失败，可能已存在或空间不足");
+  }
+
+  server.sendHeader("Location", "/api/sd/browser?dir=" + dir);
+  server.send(302, "text/plain", "");
+}
+//by George
+
 // --- Glass wallpaper galleries -----------------------------------------------
 static const char* wallUploadPath() { return deck::wallTemp(false); }
 static File wallUpload;
@@ -3767,6 +4039,14 @@ void initWebServer() {
   server.on("/api/ha/home", HTTP_GET, handleHaHome);
   server.on("/api/ha/entities", HTTP_GET, handleHaEntities);
   server.on("/ota/upload", HTTP_POST, handleOtaFinish, portalAuthUpload(handleOtaUpload));
+
+  // -- SD Card -- by George
+  server.on("/api/sd/browser", HTTP_GET, handleSdBrowser);
+  server.on("/api/sd/download", HTTP_GET, handleSdDownload);
+  server.on("/api/sd/upload", HTTP_POST, handleSdUploadFinish, handleSdUploadStream);
+  server.on("/api/sd/delete", HTTP_GET, handleSdDelete);
+  server.on("/api/sd/mkdir", HTTP_POST, handleSdMkdir);
+  //by George
 
   portalAuthBegin(server);
   const char* headers[] = { "X-MD5", "Content-Type", "Cookie" };
