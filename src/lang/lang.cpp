@@ -1,10 +1,10 @@
 #include "lang.h"
 #include <Preferences.h>
 
-extern const LangPack LANG_EN, LANG_DE, LANG_PL;
+extern const LangPack LANG_EN, LANG_ZH; //, LANG_DE, LANG_PL; by George
 
 // The portal lists them in this order. English first: it fills every gap.
-static const LangPack* const kLangs[] = {&LANG_EN, &LANG_DE, &LANG_PL};
+static const LangPack* const kLangs[] = {&LANG_EN, &LANG_ZH}; //, &LANG_DE, &LANG_PL}; by George
 
 static const LangPack* s_lang = nullptr;
 static const char* s_tab[L_COUNT];
@@ -53,6 +53,7 @@ const char* tx(LangKey k) {
 
 const char* langDayShort(int wday) { return wday >= 0 && wday <= 6 ? tx((LangKey)(L_DAY_SUN + wday)) : ""; }
 
+/*by George
 void langFormatDate(char* out, size_t n, const struct tm& t, bool full) {
   if (!n) return;
   const int wd = constrain(t.tm_wday, 0, 6), mo = constrain(t.tm_mon, 0, 11);
@@ -71,6 +72,43 @@ void langFormatDate(char* out, size_t n, const struct tm& t, bool full) {
       case 'A': put(tx((LangKey)(L_DAYL_SUN + wd))); break;
       case 'b': put(tx((LangKey)(L_MON_JAN + mo))); break;
       case 'B': put(tx((LangKey)(L_MONL_JAN + mo))); break;
+      case 'd':
+        snprintf(num, sizeof(num), "%d", t.tm_mday);
+        put(num);
+        break;
+      default: out[o++] = *p;
+    }
+  }
+  out[o] = 0;
+}
+*/
+void langFormatDate(char* out, size_t n, const struct tm& t, bool full) {
+  if (!n) return;
+  const int wd = constrain(t.tm_wday, 0, 6), mo = constrain(t.tm_mon, 0, 11);
+  size_t o = 0;
+  auto put = [&](const char* s) {
+    while (*s && o + 1 < n) out[o++] = *s++;
+  };
+  
+  for (const char* p = tx(full ? L_DATE_LONG : L_DATE_SHORT); *p && o + 1 < n; p++) {
+    if (*p != '%' || !p[1]) {
+      out[o++] = *p;
+      continue;
+    }
+    char num[4];
+    switch (*++p) {
+      case 'a': // 短星期（Sun -> 日）
+        put(tx((LangKey)(L_DAY_SUN + wd))); 
+        break;
+      case 'A': // 长星期（Sunday -> 日）
+        put(tx((LangKey)(L_DAYL_SUN + wd))); 
+        break;
+      case 'b': // 短月份（Jan -> 1月）
+        put(tx((LangKey)(L_MON_JAN + mo))); 
+        break;
+      case 'B': // 长月份（January -> 1月）
+        put(tx((LangKey)(L_MONL_JAN + mo))); 
+        break;
       case 'd':
         snprintf(num, sizeof(num), "%d", t.tm_mday);
         put(num);

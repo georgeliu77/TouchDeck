@@ -700,6 +700,9 @@
 /** Always set a default font */
 #define LV_FONT_DEFAULT &deck_font_14
 
+/** Number of glyphs to cache */
+#define LV_FONT_CACHE_SIZE 256 // set font cache for Chinese
+
 /** Enable handling large font and/or fonts with a lot of characters.
  *  The limit depends on the font size, font face and bpp.
  *  A compiler error will be triggered if a font needs it. */
