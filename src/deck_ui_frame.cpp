@@ -8,6 +8,7 @@ namespace {
 
 uint32_t s_frameStartMs = 0;     // 记录相框进入的时间 by George
 bool s_frameDimmed = false;      // 是否已经执行过降亮 by George
+uint8_t s_lastBaseBrightness = 0; // 记录上一次算出的基准亮度，用于判断日夜是否切换
 
 enum FrameState : uint8_t { FRAME_OFF, FRAME_LOADING, FRAME_ENTER, FRAME_IDLE, FRAME_CHANGE, FRAME_EXIT, FRAME_LIVE };
 FrameState s_state = FRAME_OFF;
@@ -582,6 +583,7 @@ void release() {
   // by George
   s_frameStartMs = 0;
   s_frameDimmed = false;
+  s_lastBaseBrightness = 0;
   setIdleSleep(false, 0); // 恢复正常的背光状态（解除 50% 的限制）
   // by George
 }
@@ -686,14 +688,25 @@ void frameTick() {
   pollPicture();
   if (s_state == FRAME_OFF) return;
 
-  // 👇 10分钟后降为当前亮度的 50% 👇 by George
-  if (presenceSettings.sleepMin > 0 && !s_frameDimmed && s_frameStartMs > 0 && (millis() - s_frameStartMs >= presenceSettings.sleepMin * 60 * 1000)) {
-    uint8_t current = currentBacklightLevel(); // 获取当前实际亮度
-    uint8_t target = current / 2;             // 取 50%
-    if (target < 2) target = 2;               // 防止直接黑屏，保底留 2
-
-    setIdleSleep(true, target);               // 将新的亮度上限设为 50%
-    s_frameDimmed = true;                     // 标记已执行
+  //  sleepMin后降为当前亮度的 50%  by George
+  if (presenceSettings.sleepMin > 0 && s_frameStartMs > 0 && (millis() - s_frameStartMs >= presenceSettings.sleepMin * 60 * 1000)) {
+      
+    // 1. 获取当前系统的基础亮度（考虑日夜模式）
+    // 假设你的代码里能直接访问全局的 brightness 和 backlightSettings.nightBrightness
+    uint8_t baseBrightness = nightBrightnessActive() ? backlightSettings.nightBrightness : brightness;
+    
+    // 2. 只有当基准亮度发生变化（日夜切换）时，才重新计算
+    if (!s_frameDimmed || baseBrightness != s_lastBaseBrightness) {
+      
+      uint8_t target = baseBrightness / 2; // 计算 50%
+      if (target < 2) target = 2;          // 保底留 2
+      
+      // 3. 告诉系统进入睡眠，并锁定亮度上限
+      setIdleSleep(true, target);
+      
+      s_lastBaseBrightness = baseBrightness;
+      s_frameDimmed = true;
+    }
   }  // by George
 
   const bool live = s_state == FRAME_LIVE, trans = s_trans;
