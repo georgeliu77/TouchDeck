@@ -80,6 +80,10 @@ static const LangEntry kZh[] = {
   {L_WX_SNOW_SHOWERS, "阵雪"},
   {L_WX_THUNDERSTORM, "雷阵雨"},
   {L_WX_HAIL_STORM, "雷阵雨伴冰雹"},
+  {L_WX_SLEET, "雨夹雪"},
+  {L_WX_HAIL, "冰雹"},
+  {L_WX_WINDY, "大风"},
+  {L_WX_EXCEPTIONAL, "极端天气"},
 
   // Buttons — 按键
   {L_CLOSE, "关闭"},
